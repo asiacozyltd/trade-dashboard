@@ -3667,9 +3667,32 @@ function doDeletePeriodDate(rowNum, periodIdx){
 // ════════════════════════════════════════════════════════════════
 // 重發通知：resendApproval / resendFillRequest
 // 僅重發 Email，不改資料狀態、不產生重複寫入
-function doResendNotify(rowNum, action){
+function openResendReason(rowNum){
+  var old=document.getElementById('resend-reason-dialog');if(old)old.remove();
+  var dialog=document.createElement('dialog');dialog.id='resend-reason-dialog';
+  dialog.style.cssText='width:min(520px,90vw);border:1px solid #cbd5e1;border-radius:14px;padding:24px;color:#17324d;box-shadow:0 18px 60px #0003;';
+  dialog.innerHTML='<form method="dialog"><h3 style="margin:0 0 12px">重發審核通知</h3><label for="resend-reason-text" style="display:block;margin-bottom:8px">重新送審原因 <span style="color:#dc2626">*</span></label><textarea id="resend-reason-text" required maxlength="500" rows="5" placeholder="例如：已更新銷售價格及成本，請重新審核。" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;resize:vertical"></textarea><p style="font-size:12px;color:#64748b">請說明本次修改或需要重新審核的原因（最多 500 字）。</p><div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" data-cancel style="padding:10px 16px;border:1px solid #cbd5e1;background:white;border-radius:8px">取消</button><button type="submit" style="padding:10px 16px;border:0;background:#0284c7;color:white;border-radius:8px">送出重發需求</button></div></form>';
+  document.body.appendChild(dialog);
+  var input=dialog.querySelector('textarea');
+  dialog.querySelector('[data-cancel]').onclick=function(){dialog.close();};
+  input.oninput=function(){input.setCustomValidity('');};
+  dialog.querySelector('form').onsubmit=function(e){
+    e.preventDefault();var reason=input.value.trim();
+    if(!reason){input.setCustomValidity('請填寫重新送審原因');input.reportValidity();return;}
+    dialog.close();doResendNotify(rowNum,'resendApproval',reason);
+  };
+  dialog.addEventListener('close',function(){dialog.remove();});
+  dialog.showModal();input.focus();
+}
+function doResendNotify(rowNum, action, resendReason){
   var r = rows.find(function(x){ return x._row===rowNum; });
   if(!r) return;
+  if(!curUser || ['admin','boss'].indexOf(curUser.role)<0)return;
+  if(action==='resendApproval'){
+    if(typeof resendReason!=='string'||!resendReason.trim()){openResendReason(rowNum);return;}
+    resendReason=resendReason.trim();
+    if(resendReason.length>500){toast('重發原因請勿超過 500 字','#dc2626');return;}
+  }
   var formId   = r[F.formId]||'';
   var caseName = g(r,'name')||'';
   var staff    = g(r,'staff')||'';
@@ -3715,11 +3738,12 @@ function doResendNotify(rowNum, action){
     transferEmail: transferEmail,
     transferTo:    transferTo,
     resent:        true,
+    resendReason:  action==='resendApproval' ? resendReason : '',
     resentBy:      curUser ? curUser.name : '',
   });
   var label = action==='resendApproval' ? '審核通知' : '補填通知';
-  toast('↩ '+label+'已重新發送','#0369a1');
-  addLog('重發通知（'+label+'）', curUser?curUser.name:'', caseName, action, formId);
+  toast('↩ '+label+'重發需求已送出','#0369a1');
+  addLog('重發通知（'+label+'）', curUser?curUser.name:'', caseName, action+(action==='resendApproval'?'｜重發原因：'+resendReason:''), formId);
 }
 
 // 補填銷售內容 - 開啟表單帶入 formId
