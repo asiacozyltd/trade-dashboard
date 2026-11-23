@@ -3708,6 +3708,10 @@ function doResendNotify(rowNum, action){
     extra:         r['其他費用']|| {amt:0,cur:'TWD'},
     buyPeriods:    buyPeriods,
     sellPeriods:   sellPeriods,
+    // 重發信件也需帶入原銷售成本，供顯示與毛利計算使用；明確的 0 不以舊值覆蓋。
+    sellCostAmt:   r[F.sellCostAmt] != null && r[F.sellCostAmt] !== ''
+      ? pf(r[F.sellCostAmt]) : pf((r.sales||{}).costAmount),
+    sellCostCur:   r[F.sellCostCur] || (r.sales||{}).costCurrency || 'TWD',
     transferEmail: transferEmail,
     transferTo:    transferTo,
     resent:        true,
