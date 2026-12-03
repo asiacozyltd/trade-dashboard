@@ -240,13 +240,13 @@ textarea{height:72px;resize:none;line-height:1.6;}
     <div id="sell-cost-sec" style="display:none;">
       <div class="sec-div" style="color:#7c3aed;">成本費用（銷售案件毛利計算用）</div>
       <div class="field">
-        <div class="lbl">採購成本 <span class="req">*</span></div>
+        <div class="lbl">商品成本 <span class="req">*</span></div>
         <div class="aw">
           <select class="cs" id="sell-buy-cur" onchange="calcProfit()">
             <option>TWD</option><option>USD</option><option>JPY</option><option>EUR</option><option>CNY</option>
           </select>
           <input type="number" class="ai" id="sell-buy-amt" min="0" step="any"
-            inputmode="numeric" placeholder="填入採購成本金額" oninput="calcProfit()">
+            inputmode="decimal" placeholder="必填：請輸入商品成本金額" oninput="calcProfit()">
         </div>
       </div>
     </div>
@@ -774,6 +774,12 @@ function showPage(n){
 // ══════════════════════════════════════════════════════
 // 驗證
 // ══════════════════════════════════════════════════════
+function salesCostError(type, value){
+  if(type!=='銷售') return '';
+  if(value===undefined || value===null || String(value).trim()==='') return '純銷售案件必須填寫商品成本';
+  if(!Number.isFinite(Number(value)) || Number(value)<0) return '商品成本請填寫有效且不小於 0 的金額';
+  return '';
+}
 function validate(n){
   var errs={
     1:function(){
@@ -785,6 +791,8 @@ function validate(n){
     },
     2:function(){
       var tp=fd.type||'';
+      var costError=salesCostError(tp,v('sell-buy-amt'));
+      if(costError) return costError;
       var needBuy  = tp==='採購' || tp==='採購+銷售(三角貿易)';
       var needSell = tp==='銷售' || tp==='採購+銷售(三角貿易)';
       if(needBuy){
@@ -863,6 +871,8 @@ function updateSections(tp){
   if(sellEl){ sellEl.style.display=needSell?'':'none'; sellT.style.display=needSell?'':'none'; }
   var costSec = document.getElementById('sell-cost-sec');
   if(costSec) costSec.style.display = isSellOnly ? '' : 'none';
+  var costInput=document.getElementById('sell-buy-amt');
+  if(costInput) costInput.required=isSellOnly;
   setTimeout(calcProfit, 50);
 }
 
@@ -1050,6 +1060,12 @@ function buildPreview(){
 // 送出
 // ══════════════════════════════════════════════════════
 async function submitForm(){
+  var costError=salesCostError(fd.type,v('sell-buy-amt'));
+  if(costError){alert(costError);showPage(2);document.getElementById('sell-buy-amt').focus();return;}
+  if(fd.type==='銷售'){
+    fd.sellCostAmt=Number(v('sell-buy-amt'));
+    fd.sellCostCur=v('sell-buy-cur')||'TWD';
+  }
   var btn=document.getElementById('submit-btn');
   btn.disabled=true; btn.textContent='送出中...';
   fd.timestamp=new Date().toLocaleString('zh-TW');
