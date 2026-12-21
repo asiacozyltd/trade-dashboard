@@ -104,6 +104,10 @@ textarea{height:72px;resize:none;line-height:1.6;}
 .st2{font-size:22px;font-weight:700;color:var(--green);margin-bottom:8px;}
 .ss2{font-size:14px;color:var(--sub);line-height:1.7;margin-bottom:28px;}
 .bnew{padding:14px 32px;border-radius:12px;background:linear-gradient(135deg,#0369a1,var(--teal));color:#fff;font-size:14px;font-weight:700;border:none;cursor:pointer;}
+.field-error{border-color:#dc2626!important;background:#fff7f7!important;box-shadow:0 0 0 2px rgba(220,38,38,.08)!important;}
+.validation-msg{margin-top:5px;color:#dc2626;font-size:12px;font-weight:700;line-height:1.45;}
+.step-error-summary{display:none;margin:0 0 12px;padding:10px 12px;border:1px solid #fecaca;border-radius:9px;background:#fef2f2;color:#991b1b;font-size:13px;font-weight:700;}
+.step-error-summary.show{display:block;}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 </head>
@@ -273,7 +277,7 @@ textarea{height:72px;resize:none;line-height:1.6;}
     <div class="sec-div">合約狀態</div>
     <div class="field">
       <div class="lbl">賣方合約（採購）</div>
-      <div class="rg">
+      <div class="rg" id="buy-contract-options">
         <div class="ri" onclick="selR('buyCon','已簽',this)"><div class="rd"><div class="rdi"></div></div><span>已簽</span></div>
         <div class="ri" onclick="selR('buyCon','待補',this)"><div class="rd"><div class="rdi"></div></div><span>待補簽</span></div>
         <div class="ri" onclick="selR('buyCon','無',this)"><div class="rd"><div class="rdi"></div></div><span>無</span></div>
@@ -281,7 +285,7 @@ textarea{height:72px;resize:none;line-height:1.6;}
     </div>
     <div class="field">
       <div class="lbl">買方合約（銷售）</div>
-      <div class="rg">
+      <div class="rg" id="sell-contract-options">
         <div class="ri" onclick="selR('sellCon','已簽',this)"><div class="rd"><div class="rdi"></div></div><span>已簽</span></div>
         <div class="ri" onclick="selR('sellCon','待補',this)"><div class="rd"><div class="rdi"></div></div><span>待補簽</span></div>
         <div class="ri" onclick="selR('sellCon','無',this)"><div class="rd"><div class="rdi"></div></div><span>無</span></div>
@@ -464,7 +468,7 @@ textarea{height:72px;resize:none;line-height:1.6;}
   <div class="ss">
     <span class="si">✅</span>
     <div class="st2">回報成功！</div>
-    <div class="ss2">合約資料已送出<br>老闆將收到通知進行審核</div>
+    <div class="ss2">合約資料已送出<br><span id="success-case-id"></span><br><span id="success-case-name"></span><br><span id="success-status"></span><br><span id="success-time"></span></div>
     <button class="bnew" onclick="resetForm()">＋ 繼續填下一筆</button>
   </div>
 </div>
@@ -690,6 +694,7 @@ async function readFirebase(formId){
 // GAS JSONP 通知
 // ══════════════════════════════════════════════════════
 function notifyGASviaJSONP(payload){
+  return new Promise(function(resolve,reject){
   var cbName = '_gcb_'+Date.now();
   var script  = document.createElement('script');
   var done    = false;
@@ -697,13 +702,15 @@ function notifyGASviaJSONP(payload){
     if(done) return; done = true;
     delete window[cbName];
     if(script.parentNode) script.parentNode.removeChild(script);
-    console.warn('GAS JSONP 逾時');
+    console.warn('GAS JSONP 逾時'); reject(new Error('後台同步逾時，案件尚未完成送出，請按重試'));
   }, 15000);
   window[cbName] = function(d){
     clearTimeout(timer); done = true;
     delete window[cbName];
     if(script.parentNode) script.parentNode.removeChild(script);
     console.log('GAS JSONP 完成：', d);
+    if(d&&d.status==='error')reject(new Error(d.message||'後台同步失敗'));
+    else resolve(d||{status:'ok'});
   };
   var qs = '?callback='+cbName+'&payload='+encodeURIComponent(JSON.stringify(payload))+'&_='+Date.now();
   script.src = SCRIPT_URL + qs;
@@ -711,8 +718,10 @@ function notifyGASviaJSONP(payload){
     clearTimeout(timer); done = true;
     delete window[cbName];
     if(script.parentNode) script.parentNode.removeChild(script);
+    reject(new Error('無法連線後台，請確認網路後重試'));
   };
   document.head.appendChild(script);
+  });
 }
 
 // GAS POST 備援
@@ -722,6 +731,19 @@ function backupToGAS(payload){
     headers: { 'Content-Type': 'text/plain' },
     body: JSON.stringify(payload)
   }).catch(function(){});
+}
+async function writeCaseLog(eventType,payload,note){
+  var sb=getSb();
+  if(!sb)throw new Error('無法連線案件紀錄資料庫');
+  var user='';try{var cu=JSON.parse(localStorage.getItem('curUser')||'{}');user=cu.name||cu.staffName||'';}catch(e){}
+  user=user||payload.staff||'填單人';
+  var entry={
+    t:new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}),
+    u:user,role:'staff',a:eventType,g:payload.caseName||'',caseId:payload.formId||'',
+    n:note||'',before:null,after:{status:payload.status||'待審核'}
+  };
+  var res=await sb.from('logs').insert({data:entry});
+  if(res.error)throw new Error(res.error.message||'案件紀錄寫入失敗');
 }
 
 // JSONP 工具
@@ -780,66 +802,103 @@ function salesCostError(type, value){
   if(!Number.isFinite(Number(value)) || Number(value)<0) return '商品成本請填寫有效且不小於 0 的金額';
   return '';
 }
+function clearValidation(n){
+  var page=document.getElementById('page-'+n); if(!page)return;
+  page.querySelectorAll('.field-error').forEach(function(el){el.classList.remove('field-error');});
+  page.querySelectorAll('.validation-msg').forEach(function(el){el.remove();});
+  var old=page.querySelector('.step-error-summary'); if(old)old.remove();
+}
+function addValidationError(n,el,msg,errors){
+  if(!el)return;
+  el.classList.add('field-error');
+  var host=el.closest('.field')||el.parentElement;
+  var note=document.createElement('div'); note.className='validation-msg'; note.textContent=msg;
+  host.appendChild(note); errors.push({el:el,msg:msg});
+}
+function finishValidation(n,errors){
+  if(!errors.length)return true;
+  var page=document.getElementById('page-'+n), title=page&&page.querySelector('.stitle');
+  var box=document.createElement('div'); box.className='step-error-summary show';
+  box.textContent='還有 '+errors.length+' 個欄位需要修正';
+  if(title)title.insertAdjacentElement('afterend',box); else if(page)page.insertBefore(box,page.firstChild);
+  errors[0].el.scrollIntoView({behavior:'smooth',block:'center'});
+  try{errors[0].el.focus();}catch(e){}
+  return false;
+}
+function validDateValue(value){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;
+  var p=value.split('-').map(Number), d=new Date(p[0],p[1]-1,p[2]);
+  return p[0]>=2000&&p[0]<=2100&&d.getFullYear()===p[0]&&d.getMonth()===p[1]-1&&d.getDate()===p[2];
+}
+function validatePeriodCards(n,type,label,errors){
+  var cards=document.querySelectorAll('#'+type+'-periods .period-card');
+  if(!cards.length){addValidationError(n,document.getElementById(type+'-periods'),label+'至少需要一筆期數',errors);return;}
+  var previousDate='';
+  cards.forEach(function(card,i){
+    var name=card.querySelector('.period-name'),amt=card.querySelector('.period-amt'),date=card.querySelector('.period-date');
+    if(!name.value.trim())addValidationError(n,name,'第 '+(i+1)+' 期名稱必填',errors);
+    if(!amt.value||Number(amt.value)<=0)addValidationError(n,amt,'第 '+(i+1)+' 期金額必須大於 0',errors);
+    if(!date.value)addValidationError(n,date,'第 '+(i+1)+' 期日期必填',errors);
+    else if(!validDateValue(date.value))addValidationError(n,date,'第 '+(i+1)+' 期日期不存在或年份不合理',errors);
+    else if(previousDate&&date.value<previousDate)addValidationError(n,date,'第 '+(i+1)+' 期日期不得早於第 '+i+' 期',errors);
+    if(date.value&&validDateValue(date.value))previousDate=date.value;
+  });
+}
 function validate(n){
+  clearValidation(n); var errors=[];
   var errs={
     1:function(){
-      if(!getStaff()) return '請選擇負責業務';
-      if(document.getElementById('staff').value==='其他'&&!v('staff-other')) return '請填入業務姓名';
-      if(!fd.type) return '請選擇案件屬性';
-      if(!v('case-name')) return '請填入案件名稱';
-      return null;
+      if(!getStaff())addValidationError(1,document.getElementById('staff'),'請選擇負責業務',errors);
+      if(document.getElementById('staff').value==='其他'&&!v('staff-other'))addValidationError(1,document.getElementById('staff-other'),'業務姓名必填',errors);
+      if(!fd.type)addValidationError(1,document.querySelector('#page-1 .rg'),'請選擇案件屬性',errors);
+      if(!v('case-name'))addValidationError(1,document.getElementById('case-name'),'案件名稱必填',errors);
     },
     2:function(){
       var tp=fd.type||'';
       var costError=salesCostError(tp,v('sell-buy-amt'));
-      if(costError) return costError;
+      if(costError)addValidationError(2,document.getElementById('sell-buy-amt'),costError,errors);
       var needBuy  = tp==='採購' || tp==='採購+銷售(三角貿易)';
       var needSell = tp==='銷售' || tp==='採購+銷售(三角貿易)';
       if(needBuy){
-        if(!v('supplier')) return '請填入供應商名稱（採購）';
-        if(!getBuyPay())   return '請填入付款條件（採購）';
-        var bps = getPeriods('buy');
-        if(!bps.length) return '請至少填入一筆採購付款期數';
-        for(var i=0;i<bps.length;i++){
-          if(!bps[i].name) return '請填入第'+(i+1)+'期付款名稱';
-          if(!bps[i].amt || parseFloat(bps[i].amt)<=0) return '請填入第'+(i+1)+'期採購金額';
-          if(!bps[i].date) return '請填入第'+(i+1)+'期預計付款日';
-        }
+        if(!v('supplier'))addValidationError(2,document.getElementById('supplier'),'供應商名稱必填',errors);
+        if(!getBuyPay())addValidationError(2,document.getElementById('buy-pay'),'付款條件必填',errors);
+        validatePeriodCards(2,'buy','採購付款',errors);
         var bConfirmRow = document.getElementById('buy-confirm-row');
         var bConfirm    = document.getElementById('buy-total-confirm');
         var bAmtInput   = document.getElementById('buy-confirm-amt');
         if(bConfirmRow && bConfirmRow.style.display!=='none'){
-          if(!bConfirm || !bConfirm.checked) return '請勾選確認採購總金額無誤';
-          if(!bAmtInput || !bAmtInput.value) return '請輸入採購總金額確認數字';
-          if(bAmtInput.className.indexOf('error')>=0) return '採購確認金額與系統計算不符';
+          if(!bConfirm || !bConfirm.checked)addValidationError(2,bConfirm,'請勾選確認採購總金額無誤',errors);
+          if(!bAmtInput || !bAmtInput.value)addValidationError(2,bAmtInput,'請再次輸入採購總金額',errors);
+          else if(bAmtInput.className.indexOf('error')>=0)addValidationError(2,bAmtInput,'採購確認金額與系統計算不符',errors);
         }
       }
       if(needSell){
-        if(!v('buyer'))   return '請填入客戶名稱（銷售）';
-        if(!getSellPay()) return '請填入收款條件（銷售）';
-        var sps = getPeriods('sell');
-        if(!sps.length) return '請至少填入一筆銷售收款期數';
-        for(var j=0;j<sps.length;j++){
-          if(!sps[j].name) return '請填入第'+(j+1)+'期收款名稱';
-          if(!sps[j].amt || parseFloat(sps[j].amt)<=0) return '請填入第'+(j+1)+'期銷售金額';
-          if(!sps[j].date) return '請填入第'+(j+1)+'期預計收款日';
-        }
+        if(!v('buyer'))addValidationError(2,document.getElementById('buyer'),'客戶名稱必填',errors);
+        if(!getSellPay())addValidationError(2,document.getElementById('sell-pay'),'收款條件必填',errors);
+        validatePeriodCards(2,'sell','銷售收款',errors);
         var sConfirmRow = document.getElementById('sell-confirm-row');
         var sConfirm    = document.getElementById('sell-total-confirm');
         var sAmtInput   = document.getElementById('sell-confirm-amt');
         if(sConfirmRow && sConfirmRow.style.display!=='none'){
-          if(!sConfirm || !sConfirm.checked) return '請勾選確認銷售總金額無誤';
-          if(!sAmtInput || !sAmtInput.value) return '請輸入銷售總金額確認數字';
-          if(sAmtInput.className.indexOf('error')>=0) return '銷售確認金額與系統計算不符';
+          if(!sConfirm || !sConfirm.checked)addValidationError(2,sConfirm,'請勾選確認銷售總金額無誤',errors);
+          if(!sAmtInput || !sAmtInput.value)addValidationError(2,sAmtInput,'請再次輸入銷售總金額',errors);
+          else if(sAmtInput.className.indexOf('error')>=0)addValidationError(2,sAmtInput,'銷售確認金額與系統計算不符',errors);
         }
       }
-      return null;
     },
-    3:function(){ return null; },
+    3:function(){
+      var needBuy=fd.type==='採購'||fd.type==='採購+銷售(三角貿易)';
+      var needSell=fd.type==='銷售'||fd.type==='採購+銷售(三角貿易)';
+      if(needBuy&&(!fd.buyCon||fd.buyCon==='未選'))addValidationError(3,document.getElementById('buy-contract-options'),'請選擇賣方合約狀態',errors);
+      if(needSell&&(!fd.sellCon||fd.sellCon==='未選'))addValidationError(3,document.getElementById('sell-contract-options'),'請選擇買方合約狀態',errors);
+      var etd=document.getElementById('etd'),eta=document.getElementById('eta');
+      if(etd.value&&!validDateValue(etd.value))addValidationError(3,etd,'ETD 日期不存在或年份不合理',errors);
+      if(eta.value&&!validDateValue(eta.value))addValidationError(3,eta,'ETA 日期不存在或年份不合理',errors);
+      if(etd.value&&eta.value&&validDateValue(etd.value)&&validDateValue(eta.value)&&eta.value<etd.value)addValidationError(3,eta,'ETA 到貨日不得早於 ETD 出貨日',errors);
+    },
   };
-  var err=errs[n]&&errs[n]();
-  if(err){alert(err);return false;}
-  return true;
+  if(errs[n])errs[n]();
+  return finishValidation(n,errors);
 }
 
 function v(id){ var el=document.getElementById(id); return el?(el.value||'').trim():''; }
@@ -1059,26 +1118,33 @@ function buildPreview(){
 // ══════════════════════════════════════════════════════
 // 送出
 // ══════════════════════════════════════════════════════
+var SUBMITTING=false;
 async function submitForm(){
-  var costError=salesCostError(fd.type,v('sell-buy-amt'));
-  if(costError){alert(costError);showPage(2);document.getElementById('sell-buy-amt').focus();return;}
+  if(SUBMITTING)return;
+  for(var step=1;step<=3;step++){
+    showPage(step);
+    if(!validate(step))return;
+    collect(step);
+  }
+  showPage(4);
   if(fd.type==='銷售'){
     fd.sellCostAmt=Number(v('sell-buy-amt'));
     fd.sellCostCur=v('sell-buy-cur')||'TWD';
   }
   var btn=document.getElementById('submit-btn');
+  SUBMITTING=true;
   btn.disabled=true; btn.textContent='送出中...';
   fd.timestamp=new Date().toLocaleString('zh-TW');
 
   // ★ 新案件編號：TYYYYMMDDA01 格式
   try {
-    fd.formId = await generateFormId();
+    if(!fd.formId)fd.formId = await generateFormId();
   } catch(e){
     var now2 = new Date();
     var ymd2 = now2.getFullYear().toString()
       + ('0'+(now2.getMonth()+1)).slice(-2)
       + ('0'+now2.getDate()).slice(-2);
-    fd.formId = 'T'+ymd2+'A'+String(Date.now()).slice(-4);
+    if(!fd.formId)fd.formId = 'T'+ymd2+'A'+String(Date.now()).slice(-4);
   }
 
   var transferTo = (function(){
@@ -1155,16 +1221,26 @@ async function submitForm(){
     // ★ 只有資料完整（非待補填）才通知老闆
     var gasAction = transferTo ? 'transfer' : 'newCase';
     var gasPayload = Object.assign({}, payload, { action: gasAction });
-    notifyGASviaJSONP(gasPayload);
+    await notifyGASviaJSONP(gasPayload);
+    try{
+      await writeCaseLog(transferTo?'案件建立並轉交':'案件建立並送出審核',payload,
+        transferTo?'新狀態：待補填｜轉交給：'+transferTo:'新狀態：待審核');
+    }catch(logError){
+      console.error('案件已儲存，但 Log 寫入失敗：',logError);
+      alert('案件已成功儲存，但案件紀錄寫入失敗。案件本身不受影響，請將案件編號 '+fd.formId+' 提供給管理員補登紀錄。');
+    }
+    document.getElementById('success-case-id').textContent='案件編號：'+fd.formId;
+    document.getElementById('success-case-name').textContent='案件名稱：'+fd.caseName;
+    document.getElementById('success-status').textContent='目前狀態：'+(transferTo?'待補填':'待審核');
+    document.getElementById('success-time').textContent='送出時間：'+fd.timestamp;
     showPage('success');
   } catch(e) {
-    console.error('Supabase 寫入失敗：', e);
+    console.error('案件送出失敗：', e);
     var errMsg = e.message || e.toString();
-    alert('資料送出失敗：' + errMsg);
-    var fallbackPayload = Object.assign({}, payload, { action: transferTo?'transfer':'newCase' });
-    notifyGASviaJSONP(fallbackPayload);
-    showPage('success');
+    alert('資料送出失敗：' + errMsg + '\n已填內容仍保留，請確認網路後按「送出」重試。');
+    showPage(4);
   }
+  SUBMITTING=false;
   btn.disabled=false;
   btn.textContent='送出回報（通知老闆審核）';
 }
@@ -1989,8 +2065,14 @@ function submitSellPart(){
   updateFirebase(FILL_FORMID, firebaseFields)
     .then(async function(){
       await saveSelectedPartners(payload);
-      // ★ 補填完成 → 通知老闆審核（status 非待補填）
-      notifyGASviaJSONP(Object.assign({}, payload, { action: 'newCase' }));
+      // ★ 補填完成：使用專用 action，同步後台後才顯示成功
+      await notifyGASviaJSONP(Object.assign({}, payload, { action: 'submitSellPart' }));
+      try{
+        await writeCaseLog('補填完成並重新送審',payload,'原狀態：待補填｜新狀態：待審核');
+      }catch(logError){
+        console.error('補填已儲存，但 Log 寫入失敗：',logError);
+        alert('補填內容已儲存，但案件紀錄寫入失敗；請將案件編號 '+FILL_FORMID+' 提供給管理員補登。');
+      }
       try{
         var nowStr=new Date().toLocaleString('zh-TW',{hour12:false});
         localStorage.setItem('fill_submitted_'+FILL_FORMID, JSON.stringify({submitted:true, time:nowStr}));
@@ -2000,15 +2082,9 @@ function submitSellPart(){
       var s=document.querySelector('.ss2'); if(s) s.textContent='老闆將收到審核通知，感謝您的填寫。';
     })
     .catch(function(e){
-      console.error('Firebase 補填失敗：', e);
-      backupToGAS(Object.assign({}, payload, { action: 'newCase' }));
-      try{
-        var nowStr2=new Date().toLocaleString('zh-TW',{hour12:false});
-        localStorage.setItem('fill_submitted_'+FILL_FORMID, JSON.stringify({submitted:true, time:nowStr2}));
-      }catch(e2){}
-      showPage('success');
-      var t2=document.querySelector('.st2'); if(t2) t2.textContent='內容已送出！';
-      var s2=document.querySelector('.ss2'); if(s2) s2.textContent='老闆將收到審核通知，感謝您的填寫。';
+      console.error('補填送出失敗：', e);
+      alert('補填送出失敗：'+(e.message||e)+'\n已填內容仍保留，請確認網路後按「送出」重試。');
+      if(btn){btn.disabled=false;btn.textContent='送出補填內容';}
     });
 }
 

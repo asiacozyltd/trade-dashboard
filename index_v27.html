@@ -431,6 +431,7 @@ body{background:var(--paper);font-family:'Noto Sans TC',sans-serif;color:var(--i
   <span style="font-size:12px;color:#0369a1;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">匯率</span>
   <span style="font-size:12px;color:#0369a1;" id="rate-info">載入台灣銀行即時匯率中...</span>
 </div>
+<div id="data-freshness" style="background:#f8fafc;border-bottom:1px solid #e2e8f0;padding:6px 20px;font-size:12px;color:#475569;">資料載入中…</div>
 <div class="alert hide" id="abar">
   <span id="atxt"></span>
   <span onclick="goTab('approval')" style="cursor:pointer;text-decoration:underline;">前往審核 →</span>
@@ -456,7 +457,7 @@ body{background:var(--paper);font-family:'Noto Sans TC',sans-serif;color:var(--i
     <!-- 篩選欄：狀態 + 業務 + 日期 + ★ 案件 ID 搜尋 -->
     <div class="sg2" style="grid-template-columns:1fr 1fr 1fr 1fr;">
       <div class="sf"><label>狀態</label>
-        <select id="fs"><option value="">全部</option><option value="p">未簽核</option><option value="a">已同意</option><option value="r">退回</option></select></div>
+        <select id="fs"><option value="">全部</option><option value="p">待審核</option><option value="a">已同意</option><option value="r">已退回</option></select></div>
       <div class="sf"><label>業務</label><select id="fst"><option value="">全部</option></select></div>
       <div class="sf"><label>日期起</label><input type="date" id="ff"></div>
       <div class="sf"><label>日期迄</label><input type="date" id="ft"></div>
@@ -1201,6 +1202,7 @@ function doLogin(u){
   // ★ 建立安全會話（只儲存 token，不儲存密碼）
   createSession(u);
   addLog('登入', u.name, '', '');
+  recordSplitFeatureDisabledOnce();
   // 從資料庫同步最新權限設定（非阻塞）
   syncPermConfigFromDB(null);
   document.getElementById('L').style.display = 'none';
@@ -1735,14 +1737,10 @@ function load(forceRefresh){
       saveCacheToStorage(allData);   // ★ 同步快取到 localStorage
       window.rows = allData;      onLoad();
     } else {
-      console.warn('⚠️ Firebase 無資料（'+fbErr+'），嘗試 localStorage 快取');
-      var cached = loadCacheFromStorage();
-      if(cached && cached.length > 0){        allData = cached;
-        window.rows = allData;
-        onLoad();
-      } else {
-        loadViaJSONP();
-      }
+      console.warn('⚠️ Firebase 無資料（'+fbErr+'），嘗試即時備援來源；不顯示本機舊快取');
+      var fresh=document.getElementById('data-freshness');
+      if(fresh){fresh.textContent='主要資料來源載入失敗，正在嘗試即時備援…';fresh.style.color='#dc2626';fresh.style.background='#fef2f2';}
+      loadViaJSONP();
     }
   }, forceRefresh);
 }
@@ -1972,6 +1970,11 @@ function onLoad(){
     if(!seen[key]){seen[key]=true;deduped.push(r);}
   });
   rows=deduped;
+  var fresh=document.getElementById('data-freshness');
+  if(fresh){
+    fresh.textContent='資料最後更新時間：'+new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})+'　｜　總案件數：'+rows.length;
+    fresh.style.color='#166534';fresh.style.background='#f0fdf4';
+  }
   // 案件列表：所有角色看全部（業務員在「我的案件」tab 才看自己）
   var scopeBar = document.getElementById('staff-scope-bar');
   if(scopeBar) scopeBar.style.display='none';
@@ -2000,6 +2003,8 @@ function onLoad(){
 }
 function showErr(msg){
   var hint = msg || '無法讀取 Sheets';
+  var fresh=document.getElementById('data-freshness');
+  if(fresh){fresh.textContent='資料載入失敗：目前畫面不顯示舊資料';fresh.style.color='#991b1b';fresh.style.background='#fef2f2';}
   document.getElementById('dc').innerHTML=
     '<div class="empty"><span class="eico">⚠️</span>'
     +'<div style="font-size:14px;font-weight:700;color:#dc2626;">資料讀取失敗</div>'
@@ -2097,7 +2102,7 @@ function makeCard(r,showApprove){
   var isVoided=!!(r.voided);
   var sc2=isVoided?'v':fillWait?'p':pend?'p':appr?'a':'r';
   var bc=isVoided?'bv':fillWait?'bp':pend?'bp':appr?'ba':'br';
-  var sl=isVoided?'已作廢':fillWait?'待補填':pend?'待審核':appr?'已同意':'退回';
+  var sl=isVoided?'已作廢':fillWait?'待補填':pend?'待審核':appr?'已同意':'已退回';
   var m=calcMargin(r);
   var mgStr=m.isPurchOnly?'不計算':(m.margin!=='—'?m.margin+'%':'—');
   var rowNum=r._row;
@@ -3189,7 +3194,7 @@ function showD(rowNum){
     var bBorder = isApproved ? '#fda4af' : isRejected ? '#fca5a5' : '#fdba74';
     var bAccent = isApproved ? '#dc2626' : isRejected ? '#dc2626' : '#ea580c';
     var bIcon   = isApproved ? '📋' : isRejected ? '↩' : '📝';
-    var bLabel  = isApproved ? '老闆批示（已同意）' : isRejected ? '老闆批示（退回）' : '老闆批示';
+    var bLabel  = isApproved ? '老闆批示（已同意）' : isRejected ? '老闆批示（已退回）' : '老闆批示';
     h+='<div style="background:'+bBg+';border:1.5px solid '+bBorder+';border-radius:10px;padding:14px 16px;margin:12px 0 4px;">'
       +'<div style="display:flex;align-items:center;gap:7px;margin-bottom:'+(bNote?'10px':'0')+';">'
       +'<div style="width:3px;height:16px;background:'+bAccent+';border-radius:2px;"></div>'
@@ -3413,23 +3418,6 @@ function showD(rowNum){
       })()
       +'</div>'
 
-      // ── 拆分記錄編輯區 ────────────────────────────────
-      +'<div style="margin-top:14px;border-top:1px solid #bae6fd;padding-top:12px;">'
-      +'<div style="font-size:11px;font-weight:700;color:#0369a1;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px;">🔗 拆分記錄</div>'
-      +'<div style="margin-bottom:8px;">'
-      +'<label class="ef-lbl">源自案件 ID（若本案件是從其他案件拆出）</label>'
-      +'<input type="text" id="e-split-from-'+rowNum+'" class="ef-i" value="'+(splitFrom||'')+'" placeholder="例：T20260401001">'
-      +'</div>'
-      +'<div style="margin-bottom:8px;">'
-      +'<label class="ef-lbl">已拆分出的案件 ID（多筆用逗號分隔）</label>'
-      +'<input type="text" id="e-split-into-'+rowNum+'" class="ef-i" value="'+splitInto.join(',')+'" placeholder="例：T20260401002,T20260401003">'
-      +'</div>'
-      +'<div>'
-      +'<label class="ef-lbl">拆分說明</label>'
-      +'<textarea id="e-split-note-'+rowNum+'" class="ef-ta" placeholder="說明拆分原因...">'+( splitNote||'')+'</textarea>'
-      +'</div>'
-      +'</div>'
-
       +'<button class="btn-edit-save" id="ebtn-'+rowNum+'" onclick="doEdit('+rq+')" style="margin-top:10px;">💾 儲存修改</button>'
       +'</div>';
   }
@@ -3442,15 +3430,9 @@ function showD(rowNum){
   if(canOperate){
     h+='<div style="margin-top:8px;">'
       +(isVoided
-        ? (canCancelSplit(r)
-            ? '<button onclick="confirmCancelSplit('+rq+')" style="width:100%;padding:11px;border-radius:9px;background:#eff6ff;color:#1d4ed8;border:0.5px solid #bfdbfe;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:6px;">↩ 取消拆分（子案件仍補填中）</button>'
-            : '')
-          +'<button onclick="doUnvoid('+rq+')" style="width:100%;padding:11px;border-radius:9px;background:#f0fdf4;color:#16a34a;border:0.5px solid #86efac;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:6px;">↩ 強制恢復此案件</button>'
+        ? '<button onclick="doUnvoid('+rq+')" style="width:100%;padding:11px;border-radius:9px;background:#f0fdf4;color:#16a34a;border:0.5px solid #86efac;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:6px;">↩ 強制恢復此案件</button>'
         : '<button onclick="confirmVoid('+rq+')" style="width:100%;padding:11px;border-radius:9px;background:#fef9c3;color:#92400e;border:0.5px solid #fde68a;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:6px;">🚫 作廢此案件</button>'
       )
-      +((!isVoided && caseType3.indexOf('採購')>=0 && caseType3.indexOf('銷售')>=0)
-        ? '<button onclick="confirmSplitCase('+rq+')" style="width:100%;padding:11px;border-radius:9px;background:#eff6ff;color:#1d4ed8;border:0.5px solid #bfdbfe;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:6px;">✂️ 拆分案件（採購／銷售分開）</button>'
-        : '')
       +'<button onclick="confirmDel('+rq+')" style="width:100%;padding:11px;border-radius:9px;background:#fef2f2;color:var(--coral);border:0.5px solid #fca5a5;font-size:13px;font-weight:700;cursor:pointer;">🗑️ 刪除此案件</button>'
       +'</div>';
   }
@@ -3506,8 +3488,27 @@ document.addEventListener('keydown', function() {
 
 // 簽核
 function doApp(rowNum,status){
-  var note=document.getElementById('an-'+rowNum).value;
+  if(!curUser||curUser.role!=='boss'){
+    toast('簽核同意／退回僅限董事長操作','#dc2626');
+    return;
+  }
+  if(status!=='是'&&status!=='退回'){
+    toast('無效的簽核狀態，請重新整理後再試','#dc2626');
+    return;
+  }
+  var note=document.getElementById('an-'+rowNum).value.trim();
   var r=rows.find(function(x){return x._row===rowNum;});
+  if(!r){toast('找不到案件資料，請重新整理後再試','#dc2626');return;}
+  var oldStatus=(r[F.status]||r['老闆已同意']||'').toString();
+  if(oldStatus==='是'||oldStatus.indexOf('同意')>=0||oldStatus==='退回'||oldStatus.indexOf('退回')>=0){
+    toast('此案件已處理，目前狀態：'+(oldStatus==='是'?'已同意':'已退回'),'#dc2626');
+    return;
+  }
+  if(status==='退回'&&!note){
+    toast('退回案件前請填寫退回原因','#dc2626');
+    var noteEl=document.getElementById('an-'+rowNum);noteEl.focus();noteEl.style.borderColor='#dc2626';
+    return;
+  }
   var name=r?g(r,'buyer')+' — '+g(r,'name'):'Row'+rowNum;
   var formId = r ? (r[F.formId]||r['表單編號']||r._firebaseKey||'') : '';
   var b1=document.getElementById('bok-'+rowNum);
@@ -3526,7 +3527,8 @@ function doApp(rowNum,status){
 
   function onDone(){
     if(r){r[F.status]=status;r[F.bossNote]=note;r[F.signTime]=tsNow;}
-    addLog(status==='是'?'同意簽核':'退回修改',curUser.name,name,note,formId);
+    addLog(status==='是'?'同意簽核':'退回修改',curUser.name,name,
+      '原狀態：'+(oldStatus||'待審核')+'｜新狀態：'+(status==='是'?'已同意':'已退回')+(note?'｜原因／備註：'+note:''),formId);
     if(status==='是'){
       // 發簽核通過通知（寄給會計）
       backupActionToGAS({
@@ -4163,32 +4165,6 @@ function doEdit(rowNum){
     firestoreFields['approval.approvedAt']   = '';
   }
 
-  // ── 拆分記錄 ────────────────────────────────────────
-  var splitFromEl = document.getElementById('e-split-from-'+rowNum);
-  var splitIntoEl = document.getElementById('e-split-into-'+rowNum);
-  var splitNoteEl = document.getElementById('e-split-note-'+rowNum);
-  if(splitFromEl || splitIntoEl || splitNoteEl){
-    var newSplitFrom = (splitFromEl ? splitFromEl.value.trim() : '');
-    var newSplitInto = (splitIntoEl ? splitIntoEl.value.split(',').map(function(s){return s.trim();}).filter(Boolean) : []);
-    var newSplitNote = (splitNoteEl ? splitNoteEl.value.trim() : '');
-    var oldSplitInfo = r ? (r.splitInfo || {}) : {};
-    var hasSplitChange = newSplitFrom !== (oldSplitInfo.from||'')
-      || JSON.stringify(newSplitInto) !== JSON.stringify(oldSplitInfo.into||[])
-      || newSplitNote !== (oldSplitInfo.note||'');
-    if(hasSplitChange){
-      firestoreFields['splitInfo'] = {
-        from: newSplitFrom,
-        into: newSplitInto,
-        note: newSplitNote,
-        at:   (newSplitFrom||newSplitInto.length||newSplitNote) ? new Date().toLocaleString('zh-TW',{hour12:false}) : '',
-        by:   (curUser && curUser.name) || ''
-      };
-      if(r) r.splitInfo = firestoreFields['splitInfo'];
-      if(newSplitFrom||newSplitInto.length||newSplitNote)
-        changes.push('更新拆分記錄');
-    }
-  }
-
   // ★ v9：修改前先快照原始資料（用於 Diff）
   var _origDataSnapshot = r ? {
     supplier: (r['供應商（賣方）']||r.supplier||''),
@@ -4318,8 +4294,35 @@ function doEdit(rowNum){
     onEditDone();
   }
 }
-// ── 拆分案件（採購 / 銷售 分開成兩張單）────────────────
+// ── 案件分拆已停用：保留舊寫入程式僅供歷史追溯，所有入口先被此層攔截 ──
+var SPLIT_FEATURE_DISABLED = true;
+function splitAttemptCaseInfo(rowNum){
+  var r=rows.find(function(x){return x._row===rowNum;});
+  return {
+    row:r,
+    formId:r?(r[F.formId]||r['表單編號']||r._firebaseKey||''):'',
+    name:r?g(r,'name'):''
+  };
+}
+function blockSplitAction(rowNum,actionName){
+  if(!SPLIT_FEATURE_DISABLED)return false;
+  var info=splitAttemptCaseInfo(rowNum);
+  toast('案件分拆功能已停用','#dc2626');
+  addLog('分拆操作已阻擋',(curUser&&curUser.name)||'未登入使用者',info.name||'案件分拆',
+    '嘗試操作：'+(actionName||'分拆案件')+'｜系統未修改任何案件資料',info.formId);
+  return true;
+}
+function recordSplitFeatureDisabledOnce(){
+  if(!SPLIT_FEATURE_DISABLED||!curUser)return;
+  var key='split_feature_disabled_logged_v1';
+  try{if(localStorage.getItem(key)==='1')return;}catch(e){}
+  addLog('系統功能停用',curUser.name,'案件分拆功能',
+    '停用範圍：所有操作入口移除＋前端邏輯層阻擋；歷史 splitInfo 保留唯讀', '');
+  try{localStorage.setItem(key,'1');}catch(e){}
+}
+
 function confirmSplitCase(rowNum){
+  if(blockSplitAction(rowNum,'確認分拆'))return;
   var r = rows.find(function(x){ return x._row===rowNum; });
   if(!r) return;
   var name   = g(r,'name');
@@ -4338,6 +4341,7 @@ function confirmSplitCase(rowNum){
 }
 
 function doSplitCase(rowNum){
+  if(blockSplitAction(rowNum,'執行分拆'))return;
   var r = rows.find(function(x){ return x._row===rowNum; });
   if(!r){ toast('❌ 找不到案件','#dc2626'); return; }
   var sb = getSupabase();
@@ -4456,6 +4460,7 @@ function doSplitCase(rowNum){
 
 // ── 取消拆分（限拆分出的案件都還在補填中）────────────────
 function canCancelSplit(r){
+  if(SPLIT_FEATURE_DISABLED) return false;
   if(!r || !r.voided) return false;
   var si = r.splitInfo||{};
   if(!si.into || !si.into.length) return false;
@@ -4467,6 +4472,7 @@ function canCancelSplit(r){
 }
 
 function confirmCancelSplit(rowNum){
+  if(blockSplitAction(rowNum,'確認取消分拆'))return;
   var r = rows.find(function(x){ return x._row===rowNum; });
   if(!r || !canCancelSplit(r)) return;
   var si = r.splitInfo||{};
@@ -4480,6 +4486,7 @@ function confirmCancelSplit(rowNum){
 }
 
 function doCancelSplit(rowNum){
+  if(blockSplitAction(rowNum,'執行取消分拆'))return;
   var r = rows.find(function(x){ return x._row===rowNum; });
   if(!r){ toast('❌ 找不到案件','#dc2626'); return; }
   var sb = getSupabase();
@@ -5089,7 +5096,7 @@ function addLog(a, u, tgt, n, caseId) {
   var c = a.indexOf('同意')>=0||a.indexOf('簽核')>=0 ? 'lok'
         : a.indexOf('退回')>=0||a.indexOf('刪除')>=0 ? 'lng' : 'lin';
   var ts = now();
-  var entry = { t:ts, u:u, a:a, g:tgt, n:n||'', c:c };
+  var entry = { t:ts, u:u, a:a, g:tgt, n:n||'', c:c, caseId:caseId||'' };
   logs.push(entry);
   if (logs.length > 200) logs.shift();
   try { localStorage.setItem('tl', JSON.stringify(logs)); } catch(e) {}
@@ -5097,7 +5104,11 @@ function addLog(a, u, tgt, n, caseId) {
 
   // ★ 同步寫入 Supabase logs（異步，不阻擋主流程）
   var sb = getSupabase();
-  if (!sb) return;
+  if (!sb) {
+    console.error('Log 寫入失敗：無法連線 Supabase');
+    toast('操作已完成，但案件紀錄未同步；請記下案件編號並通知管理員','#dc2626');
+    return;
+  }
   var role = (curUser && curUser.role) || '';
   var sbEntry = {
     t: ts, u: u||'', role: role,
@@ -5107,10 +5118,17 @@ function addLog(a, u, tgt, n, caseId) {
     try {
       var res = sb.from('logs').insert({ data: sbEntry });
       if (res && typeof res.then === 'function') {
-        res.catch(function(e) { console.warn('Log 寫入失敗：', e); });
+        res.then(function(result){
+          if(result&&result.error)throw new Error(result.error.message||'Log 寫入失敗');
+          invalidateCache('logs');
+        }).catch(function(e) {
+          console.error('Log 寫入失敗：', e);
+          toast('操作已完成，但案件紀錄未同步；請記下案件編號並通知管理員','#dc2626');
+        });
       }
     } catch(e) {
-      console.warn('Log 寫入失敗：', e);
+      console.error('Log 寫入失敗：', e);
+      toast('操作已完成，但案件紀錄未同步；請記下案件編號並通知管理員','#dc2626');
     }
   })();
 }
